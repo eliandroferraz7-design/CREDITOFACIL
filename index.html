@@ -52,6 +52,7 @@ input,select,textarea{display:block;width:100%;margin-top:4px;padding:9px 10px;f
 .lg1 .pn{padding:24px}
 #ts{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30}
 #ts[hidden]{display:none}
+.ax{fill:var(--mu);font-size:11px}.lgd{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px;font-size:13px;color:var(--mu)}.lgd i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
 @media(max-width:520px){.fg{grid-template-columns:1fr}.stats div{border-left:0;border-top:1px solid var(--ln)}.stats div:first-child{border-top:0}}
 </style>
 </head>
@@ -98,8 +99,8 @@ const cli=id=>S.clientes.find(c=>c.id===id)||{nome:'(removido)',tel:''};
 const emp=id=>S.emprestimos.find(e=>e.id===id);
 const saldo=p=>Math.max(0,r2(p.valor-p.pago));
 function enc(p){const s=saldo(p);if(s<.005||p.venc>=today())return 0;const d=diff(today(),p.venc);return Math.max(0,r2(s*CFG.multa/100+s*CFG.mora/100/30*d)-p.encPago)}
-const st=p=>saldo(p)<.005?['paga','ok']:p.venc<today()?['atrasada','dg']:p.pago>0?['parcial','wn']:['aberta','mu'];
-const loanSt=e=>{const ps=S.parcelas.filter(p=>p.emprestimo_id===e.id);return ps.every(p=>saldo(p)<.005)?['quitado','ok']:ps.some(p=>st(p)[0]==='atrasada')?['atrasado','dg']:['ativo','mu']};
+const st=p=>p.reneg?['renegociada','wn']:saldo(p)<.005?['paga','ok']:p.venc<today()?['atrasada','dg']:p.pago>0?['parcial','wn']:['aberta','mu'];
+const loanSt=e=>{const ps=S.parcelas.filter(p=>p.emprestimo_id===e.id);return ps.every(p=>saldo(p)<.005)?(ps.some(p=>p.reneg)?['renegociado','wn']:['quitado','ok']):ps.some(p=>st(p)[0]==='atrasada')?['atrasado','dg']:['ativo','mu']};
 const tag=a=>'<span class="t '+a[1]+'">'+a[0]+'</span>';
 const CST={ativo:'ok',inadimplente:'dg',bloqueado:'wn'};
 const wa=(tel,msg)=>'https://wa.me/55'+String(tel).replace(/\D/g,'')+'?text='+encodeURIComponent(msg);
@@ -128,6 +129,12 @@ function pay(pid,tipo,X,data){
  db.add('pagamentos',{parcela_id:pid,emprestimo_id:e.id,data:data,valor:X,tipo:tipo});
 }
 
+function reneg(id,f){const e=emp(id),ps=S.parcelas.filter(p=>p.emprestimo_id===id&&saldo(p)>.005),v=r2(sum(ps,p=>saldo(p)+enc(p)));ps.forEach(p=>db.set('parcelas',p.id,{pago:p.valor,reneg:true}));return newLoan({cliente_id:e.cliente_id,valor:v,taxa:f.taxa,tipo:'fixo',per:f.per,n:f.n,inicio:f.inicio,reneg_de:id})}
+function renegM(id){const e=emp(id),ps=S.parcelas.filter(p=>p.emprestimo_id===id&&saldo(p)>.005),v=r2(sum(ps,p=>saldo(p)+enc(p)));modal(`<h2>Renegociar dívida</h2><p class='mu' style='margin-top:0'>${esc(cli(e.cliente_id).nome)}. Saldo devido hoje, com multa e mora: <b>${R(v)}</b>. As parcelas em aberto serão encerradas como renegociadas e um novo empréstimo será criado com esse saldo.</p><form data-f='reneg' data-id='${id}'><div class='fg'><label>Juros adicionais (% sobre o saldo)<input name='taxa' type='number' step='0.01' min='0' value='0' required></label><label>Nº de parcelas<input name='n' type='number' min='1' max='120' value='3' required></label><label>Periodicidade<select name='per'>${opts(PERN,e.per)}</select></label><label>Data da renegociação<input name='inicio' type='date' value='${today()}' required></label></div><div style='display:flex;gap:8px;justify-content:flex-end'><button type='button' class='g' data-a='abrirEmp' data-id='${id}'>Voltar</button> <button class='b'>Confirmar renegociação</button></div></form>`)}
+function csv(name,rows){const Q=String.fromCharCode(34),t=String.fromCharCode(65279)+rows.map(r=>r.map(c=>Q+String(c==null?'':c).split(Q).join(Q+Q)+Q).join(';')).join(String.fromCharCode(13,10)),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv;charset=utf-8'}));a.download=name+'.csv';a.click();toast('Arquivo gerado. Veja a pasta de downloads.')}
+function exp(k){const n=v=>String(v).replace('.',','),cn=id=>cli(id).nome;const T={clientes:[['Nome','CPF/CNPJ','Telefone','Endereço','Status','Observações'],...S.clientes.map(c=>[c.nome,c.doc,c.tel,c.end,c.status,c.obs])],emprestimos:[['Cliente','Início','Valor','Taxa %','Tipo','Periodicidade','Parcelas','Total','Status'],...S.emprestimos.map(e=>[cn(e.cliente_id),br(e.inicio),n(e.valor),n(e.taxa),e.tipo,PERN[e.per],e.n,n(e.total),loanSt(e)[0]])],parcelas:[['Cliente','Parcela','Vencimento','Valor','Pago','Saldo','Encargos','Status'],...S.parcelas.map(p=>{const e=emp(p.emprestimo_id);return [cn(e.cliente_id),p.num+' de '+e.n,br(p.venc),n(p.valor),n(p.pago),n(saldo(p)),n(enc(p)),st(p)[0]]})],pagamentos:[['Data','Cliente','Tipo','Valor'],...S.pagamentos.map(x=>{const e=emp(x.emprestimo_id);return [br(x.data),e?cn(e.cliente_id):'',x.tipo,n(x.valor)]})],atrasados:[['Cliente','Parcela','Vencimento','Dias de atraso','Saldo','Encargos','Total'],...late().map(p=>{const e=emp(p.emprestimo_id),x=enc(p);return [cn(e.cliente_id),p.num+' de '+e.n,br(p.venc),diff(today(),p.venc),n(saldo(p)),n(x),n(r2(saldo(p)+x))]})]};csv(k+'-'+today(),T[k])}
+function chart(){const b=today().slice(0,7)+'-01',ms=[];for(let i=-5;i<=3;i++)ms.push(addM(b,i).slice(0,7));const sr=[['Emprestado','var(--wn)',m=>sum(S.emprestimos.filter(e=>!e.reneg_de&&e.inicio.startsWith(m)),e=>e.valor)],['Recebido','var(--ac)',m=>sum(S.pagamentos.filter(x=>x.data.startsWith(m)),x=>x.valor)],['A receber (por vencimento)','var(--mu)',m=>sum(S.parcelas.filter(p=>saldo(p)>0&&p.venc.startsWith(m)),saldo)]];const D=sr.map(s=>ms.map(s[2])),mx=Math.max(1,...D.flat());let g='';ms.forEach((m,i)=>{const x=14+i*70;sr.forEach((s,k)=>{const h=D[k][i]/mx*190;g+=`<rect x='${x+k*20}' y='${210-h}' width='17' height='${h}' rx='2' style='fill:${s[1]}'><title>${s[0]} ${m.slice(5)}/${m.slice(0,4)}: ${R(D[k][i])}</title></rect>`});g+=`<text class='ax' x='${x+28}' y='228' text-anchor='middle'>${m.slice(5)}/${m.slice(2,4)}</text>`});return `<div class='lgd'>${sr.map(s=>`<span><i style='background:${s[1]}'></i>${s[0]}</span>`).join('')}</div><svg viewBox='0 0 640 236' style='width:100%;height:auto' role='img' aria-label='Fluxo de caixa mensal'><line x1='0' x2='640' y1='210' y2='210' style='stroke:var(--ln)'/>${g}</svg><p class='mu' style='font-size:13px;margin:6px 0 0'>Maior barra: ${R(mx)}. Passe o mouse ou toque nas barras para ver os valores.</p>`}
+function relV(){return `<div class='bar'><h1>Relatórios</h1></div><div class='pn'><h2>Fluxo de caixa</h2>${chart()}</div><div class='pn'><h2>Exportar para Excel (CSV)</h2><div style='display:flex;gap:8px;flex-wrap:wrap'>${[['clientes','Clientes'],['emprestimos','Empréstimos'],['parcelas','Parcelas'],['pagamentos','Pagamentos'],['atrasados','Atrasados']].map(a=>`<button class='g' data-a='exp' data-id='${a[0]}'>${a[1]}</button>`).join('')}</div><p class='mu' style='font-size:13px;margin-bottom:0'>Os arquivos abrem direto no Excel ou no Google Planilhas.</p></div>`}
 // ===== Estado de tela =====
 let view='dash',logged=false;
 try{logged=sessionStorage.getItem('ok')==='1'}catch(e){}
@@ -146,7 +153,7 @@ function dashV(){
  const pg=S.pagamentos.slice().reverse().slice(0,6);
  if(!S.clientes.length)return `<h1>Painel</h1><div class="pn em">Nada cadastrado ainda.<br><br><button class="b" data-a="novoCli">Cadastrar primeiro cliente</button> <button class="g" data-a="seed">Carregar dados de exemplo</button></div>`;
  return `<h1>Painel</h1><p class="mu" style="margin:0 0 16px">Hoje, ${br(h)}</p>
-<div class="stats"><div><small>Total emprestado</small><b>${R(sum(S.emprestimos,e=>e.valor))}</b></div>
+<div class="stats"><div><small>Total emprestado</small><b>${R(sum(S.emprestimos.filter(e=>!e.reneg_de),e=>e.valor))}</b></div>
 <div><small>A receber</small><b>${R(sum(open,saldo))}</b></div>
 <div><small>Recebido no mês</small><b>${R(sum(S.pagamentos.filter(x=>x.data.startsWith(mes)),x=>x.valor))}</b></div>
 <div class="al"><small>Em atraso (com encargos)</small><b>${R(sum(lt,p=>saldo(p)+enc(p)))}</b></div></div>
@@ -178,12 +185,12 @@ function cobV(){
  <td class="r" style="white-space:nowrap">${c.tel?`<a class="g s" target="_blank" rel="noopener" href="${wa(c.tel,msg)}">WhatsApp</a> `:''}<button class="b s" data-a="pagar" data-id="${p.id}">Receber</button></td></tr>`}).join('')}</table>`:'<div class="em">Nenhuma parcela em atraso. Tudo em dia.</div>'}</div>`;
 }
 
-const V={dash:dashV,cli:cliV,emp:empV,cob:cobV};
+const V={dash:dashV,cli:cliV,emp:empV,cob:cobV,rel:relV};
 function render(){
  const app=$('#app');
  if(!logged){app.innerHTML=loginV();return}
  const n=late().length;
- app.innerHTML=`<header class="top"><span class="brand">Caixa</span><nav>${[['dash','Painel'],['cli','Clientes'],['emp','Empréstimos'],['cob','Cobrança']].map(a=>`<button data-a="nav" data-v="${a[0]}" class="${view===a[0]?'on':''}">${a[1]}${a[0]==='cob'&&n?'<i>'+n+'</i>':''}</button>`).join('')}</nav><button class="g s" data-a="out">Sair</button></header>
+ app.innerHTML=`<header class="top"><span class="brand">Caixa</span><nav>${[['dash','Painel'],['cli','Clientes'],['emp','Empréstimos'],['cob','Cobrança'],['rel','Relatórios']].map(a=>`<button data-a="nav" data-v="${a[0]}" class="${view===a[0]?'on':''}">${a[1]}${a[0]==='cob'&&n?'<i>'+n+'</i>':''}</button>`).join('')}</nav><button class="g s" data-a="out">Sair</button></header>
 <main>${V[view]()}<p class="mu" style="font-size:13px;margin-top:24px">Modo de teste: os dados ficam só neste navegador. <button class="g s" data-a="seed">Carregar exemplo</button> <button class="g s d" data-a="reset">Apagar tudo</button></p></main>`;
 }
 
@@ -230,7 +237,7 @@ function loanM(id){
  modal(`<div class="bar" style="margin-bottom:8px"><div><h2 style="margin:0">${esc(c.nome)}</h2><span class="mu">${R(e.valor)} a ${e.taxa}% (${TIPOS[e.tipo]}) · ${PERN[e.per].toLowerCase()} · início ${br(e.inicio)}</span></div>${tag(loanSt(e))}</div>
 <div class="sc"><table><tr><th>Nº</th><th>Vencimento</th><th class="r">Valor</th><th class="r">Pago</th><th class="r">Encargos</th><th>Status</th><th></th></tr>${ps.map(p=>`<tr><td>${p.num}/${e.n}</td><td>${br(p.venc)}</td><td class="r">${R(p.valor)}</td><td class="r">${R(p.pago)}</td><td class="r">${enc(p)?R(enc(p)):'–'}</td><td>${tag(st(p))}</td><td class="r">${saldo(p)>0?`<button class="b s" data-a="pagar" data-id="${p.id}" data-back="${id}">Receber</button>`:''}</td></tr>`).join('')}</table></div>
 <h2 style="margin-top:16px">Pagamentos</h2>${pg.length?`<div class="sc"><table>${pg.map(x=>`<tr><td>${br(x.data)}</td><td>${x.tipo}</td><td class="r">${R(x.valor)}</td></tr>`).join('')}</table></div>`:'<p class="mu">Nenhum pagamento ainda.</p>'}
-<div style="display:flex;justify-content:space-between;margin-top:16px"><button class="g d" data-a="delEmp" data-id="${id}">Excluir empréstimo</button><button class="g" data-a="close">Fechar</button></div>`,true);
+<div style='display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:16px'><button class='g d' data-a='delEmp' data-id='${id}'>Excluir empréstimo</button><span style='display:flex;gap:8px;flex-wrap:wrap'>${ps.some(p=>saldo(p)>.005)?`<button class='g' data-a='renegM' data-id='${id}'>Renegociar</button>`:''}<button class='g' data-a='close'>Fechar</button></span></div>`,true);
 }
 
 function payM(pid,back){
@@ -268,6 +275,8 @@ document.addEventListener('click',ev=>{
  else if(a==='editCli')cliForm(S.clientes.find(c=>c.id===id));
  else if(a==='novoEmp')empForm(id);
  else if(a==='abrirEmp')loanM(id);
+ else if(a==='renegM')renegM(id);
+ else if(a==='exp')exp(id);
  else if(a==='pagar')payM(id,b.dataset.back);
  else if(a==='seed'){seed();render();toast('Dados de exemplo carregados')}
  else if(a==='reset'||a==='delCli'||a==='delEmp'){
@@ -299,6 +308,9 @@ document.addEventListener('submit',ev=>{
  }else if(a==='emp'){
   const e=newLoan({cliente_id:d.cliente_id,valor:+d.valor,taxa:+d.taxa,tipo:d.tipo,per:d.per,n:Math.round(+d.n),inicio:d.inicio});
   view='emp';render();loanM(e.id);toast('Empréstimo criado com '+e.n+' parcelas');
+ }else if(a==='reneg'){
+  const e=reneg(f.dataset.id,{taxa:+d.taxa,per:d.per,n:Math.round(+d.n),inicio:d.inicio});
+  view='emp';render();loanM(e.id);toast('Dívida renegociada em '+e.n+' parcelas');
  }else if(a==='pay'){
   const p=S.parcelas.find(x=>x.id===f.dataset.id),v=r2(+d.valor);
   if(d.tipo!=='juros'&&v>r2(saldo(p)+enc(p))+.01){toast('Valor maior que o devido nesta parcela.');return}
